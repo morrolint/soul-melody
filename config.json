@@ -1,0 +1,33 @@
+{
+  "name": "soul-melody",
+  "version": "1.0.0",
+  "model": {
+    "provider": "minimax",
+    "model": "MiniMax-M2.1",
+    "params": {
+      "temperature": 0.7,
+      "max_tokens": 2048
+    }
+  },
+  "prompt": {
+    "key": "soul_melody_system",
+    "version": ""
+  },
+  "tools": [
+    {
+      "name": "generate_music",
+      "enabled": true,
+      "config": {}
+    }
+  ],
+  "nodes": {
+    "chat": {
+      "enabled": true,
+      "prompt_key": "soul_melody_chat"
+    },
+    "tool": {
+      "enabled": true,
+      "prompt_key": ""
+    }
+  }
+}
