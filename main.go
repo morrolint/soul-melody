@@ -9,10 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Lint/soul-melody/internal/agent"
-	"github.com/Lint/soul-melody/internal/llm"
-	"github.com/Lint/soul-melody/internal/tools"
-	"github.com/cloudwego/eino/schema"
+	"github.com/Lint/soul-melody/internal/bootstrap"
 )
 
 func main() {
@@ -24,29 +21,51 @@ func main() {
 	}
 
 	ctx := context.Background()
-
-	// 初始化 MiniMax ChatModel
-	fmt.Println("初始化 MiniMax ChatModel...")
-	chatModel := model.NewMiniMaxChatModel(apiKey)
-	fmt.Println("ChatModel 初始化成功")
-
-	// 初始化音乐工具
-	musicTool := tools.NewMusicTool(apiKey)
-
-	// 初始化 ReAct Agent
-	fmt.Println("初始化 Soul Melody Agent...")
-	soulAgent, err := agent.LoadAgent(ctx, chatModel, musicTool, nil)
-	if err != nil {
-		fmt.Printf("初始化 Agent 失败: %v\n", err)
+	sessionServiceURL := strings.TrimSpace(os.Getenv("SOUL_SESSION_SERVICE_URL"))
+	if sessionServiceURL == "" {
+		fmt.Println("请设置 SOUL_SESSION_SERVICE_URL 环境变量")
+		fmt.Println("export SOUL_SESSION_SERVICE_URL=http://your-session-service")
 		os.Exit(1)
 	}
-	fmt.Println("Soul Melody 初始化完成！")
+	sessionID := strings.TrimSpace(os.Getenv("SOUL_SESSION_ID"))
+	if sessionID == "" {
+		sessionID = "default"
+	}
+
+	fmt.Println("初始化 Soul Melody Agent Runtime...")
+	app, err := bootstrap.Load(ctx, bootstrap.Config{
+		APIKey:            apiKey,
+		SessionServiceURL: sessionServiceURL,
+		SessionID:         sessionID,
+		SpecPath:          "config.json",
+	})
+	if err != nil {
+		fmt.Printf("初始化 Agent Runtime 失败: %v\n", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := app.Cleanup(ctx); err != nil {
+			fmt.Printf("清理应用资源失败: %v\n", err)
+		}
+	}()
+
+	if err := app.Runtime.Start(ctx, app.SessionID); err != nil {
+		fmt.Printf("启动 Agent Runtime 失败: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Soul Melody Agent Runtime 初始化完成！")
 	fmt.Println()
 	fmt.Println("=== Soul Melody ===")
 	fmt.Println("我是你的创意伴侣，可以和你对话，也可以帮你生成音乐。")
+	fmt.Printf("当前 session: %s\n", app.SessionID)
 	fmt.Println("输入 'quit' 或 'exit' 退出")
 	fmt.Println("===================")
 	fmt.Println()
+	defer func() {
+		if err := app.Runtime.Stop(ctx); err != nil {
+			fmt.Printf("停止 Agent Runtime 失败: %v\n", err)
+		}
+	}()
 
 	// REPL
 	reader := bufio.NewReader(os.Stdin)
@@ -65,20 +84,11 @@ func main() {
 			break
 		}
 
-		// 构建消息
-		messages := []*schema.Message{
-			schema.UserMessage(input),
-		}
-
-		// 流式调用 Agent
-		stream, err := soulAgent.Stream(ctx, messages)
+		stream, err := app.Runtime.Stream(ctx, app.SessionID, input)
 		if err != nil {
 			fmt.Printf("错误: %v\n", err)
 			continue
 		}
-		defer stream.Close()
-
-		// 输出响应流
 		for {
 			chunk, err := stream.Recv()
 			if errors.Is(err, io.EOF) {
@@ -92,6 +102,7 @@ func main() {
 				fmt.Print(chunk.Content)
 			}
 		}
+		stream.Close()
 		fmt.Println()
 		fmt.Println()
 	}

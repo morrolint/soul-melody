@@ -11,18 +11,27 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Lint/soul-melody/internal/httpx"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )
 
 // MusicTool generates music using MiniMax Music API.
 type MusicTool struct {
-	apiKey string
+	apiKey    string
+	endpoint  string
+	outputDir string
+	client    *http.Client
 }
 
 // NewMusicTool creates a new MusicTool.
 func NewMusicTool(apiKey string) *MusicTool {
-	return &MusicTool{apiKey: apiKey}
+	return &MusicTool{
+		apiKey:    apiKey,
+		endpoint:  "https://api.minimax.io/v1/music_generation",
+		outputDir: "./outputs",
+		client:    &http.Client{Timeout: 120 * time.Second},
+	}
 }
 
 func (m *MusicTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
@@ -60,8 +69,6 @@ func (m *MusicTool) InvokableRun(ctx context.Context, arguments string, opts ...
 	}
 
 	// 调用 MiniMax Music API
-	apiURL := "https://api.minimax.io/v1/music_generation"
-
 	reqBody := map[string]interface{}{
 		"model": "music-2.6",
 		"audio_setting": map[string]interface{}{
@@ -82,7 +89,7 @@ func (m *MusicTool) InvokableRun(ctx context.Context, arguments string, opts ...
 		return "", fmt.Errorf("failed to marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(reqBytes))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, bytes.NewReader(reqBytes))
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
 	}
@@ -90,12 +97,15 @@ func (m *MusicTool) InvokableRun(ctx context.Context, arguments string, opts ...
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 120 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := m.client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to call music API: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if err := httpx.CheckResponse(resp, "music API"); err != nil {
+		return "", err
+	}
 
 	type musicResponse struct {
 		Data struct {
@@ -119,6 +129,9 @@ func (m *MusicTool) InvokableRun(ctx context.Context, arguments string, opts ...
 	if musicResp.BaseResp.StatusCode != 0 {
 		return "", fmt.Errorf("music API error: %s", musicResp.BaseResp.StatusMsg)
 	}
+	if musicResp.Data.Audio == "" {
+		return "", fmt.Errorf("music API returned empty audio data")
+	}
 
 	// 解码 hex 音频数据
 	audioBytes, err := hex.DecodeString(musicResp.Data.Audio)
@@ -127,13 +140,12 @@ func (m *MusicTool) InvokableRun(ctx context.Context, arguments string, opts ...
 	}
 
 	// 保存到文件
-	outputDir := "./outputs"
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
+	if err := os.MkdirAll(m.outputDir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create output dir: %w", err)
 	}
 
 	filename := fmt.Sprintf("music_%d.mp3", time.Now().UnixMilli())
-	outputPath := filepath.Join(outputDir, filename)
+	outputPath := filepath.Join(m.outputDir, filename)
 	if err := os.WriteFile(outputPath, audioBytes, 0644); err != nil {
 		return "", fmt.Errorf("failed to write audio file: %w", err)
 	}

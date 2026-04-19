@@ -1,4 +1,4 @@
-package model
+package llm
 
 import (
 	"bufio"
@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Lint/soul-melody/internal/httpx"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -42,10 +43,10 @@ func (m *HTTPChatModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingCh
 }
 
 type chatRequest struct {
-	Model    string                  `json:"model"`
+	Model    string                   `json:"model"`
 	Messages []map[string]interface{} `json:"messages"`
 	Tools    []map[string]interface{} `json:"tools,omitempty"`
-	Stream   bool                    `json:"stream,omitempty"`
+	Stream   bool                     `json:"stream,omitempty"`
 }
 
 type chatResponse struct {
@@ -134,6 +135,10 @@ func (m *HTTPChatModel) Generate(ctx context.Context, input []*schema.Message, o
 	}
 	defer resp.Body.Close()
 
+	if err := httpx.CheckResponse(resp, "chat API"); err != nil {
+		return nil, err
+	}
+
 	var chatResp chatResponse
 	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
@@ -158,6 +163,11 @@ func (m *HTTPChatModel) Stream(ctx context.Context, input []*schema.Message, opt
 	resp, err := m.doRequest(ctx, reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to call API: %w", err)
+	}
+
+	if err := httpx.CheckResponse(resp, "chat API"); err != nil {
+		resp.Body.Close()
+		return nil, err
 	}
 
 	sr, sw := schema.Pipe[*schema.Message](0)
@@ -208,10 +218,19 @@ func (m *HTTPChatModel) Stream(ctx context.Context, input []*schema.Message, opt
 
 // NewMiniMaxChatModel creates a MiniMax ChatModel.
 func NewMiniMaxChatModel(apiKey string) model.ToolCallingChatModel {
+	return NewMiniMaxChatModelWithModel(apiKey, "MiniMax-M2.1")
+}
+
+// NewMiniMaxChatModelWithModel creates a MiniMax ChatModel with a specific model name.
+func NewMiniMaxChatModelWithModel(apiKey, modelName string) model.ToolCallingChatModel {
+	if strings.TrimSpace(modelName) == "" {
+		modelName = "MiniMax-M2.1"
+	}
+
 	return NewHTTPChatModel(
 		"https://api.minimaxi.com/v1/chat/completions",
 		"Bearer "+apiKey,
-		"MiniMax-M2.1",
+		modelName,
 		apiKey,
 	)
 }

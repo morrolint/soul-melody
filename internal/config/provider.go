@@ -8,5 +8,5 @@ import (
 
 // ConfigProvider 配置提供者接口
 type ConfigProvider interface {
-	GetAgent(ctx context.Context) (*agent.Agent, error)
+	GetSpec(ctx context.Context) (*agent.Spec, error)
 }
